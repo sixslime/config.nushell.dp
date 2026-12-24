@@ -6,22 +6,30 @@ const CONFIG_FILE = [$LOCAL_DIR, 'config.toml'] | path join;
 
 # config types:
 export type ConfigMeta = record<wildcard: string>;
+export type ConfigSyncDatapacks = record<sources: list<string>, default_branch: string, use_local_branch: bool>;
+export type ConfigSyncWorlds = record<dirs: list<string>, singles: list<string>>;
 export type ConfigSyncFile = record<filename: string, branch_separator: string>;
-export type ConfigSync = record<datapack_sources: list<string>, worlds_dirs: list<string>, world_singles: list<string>, file: ConfigSyncFile>;
+export type ConfigSync = record<datapacks: ConfigSyncDatapacks, worlds: ConfigSyncWorlds, file: ConfigSyncFile>;
 export type Config = record<meta: ConfigMeta, sync: ConfigSync>;
 
 # other types:
-type DatapackReference = string;
-type GitSource = record<url: string, branch: oneof<nothing, string>>
+type DatapackReference = record<name: string, branch: oneof<nothing, string>>;
+export type ResolvedDatapackSource = record<name: string, url: string, branch: string>
 
 const DEFAULT_CONFIG: Config = {
     meta: {
         wildcard: '*',
     },
     sync: {
-        datapack_sources: [],
-        worlds_dirs: [],
-        world_singles: [],
+        datapacks: {
+            sources: [],
+            default_branch: 'main',
+            use_local_branch: true,
+        },
+        worlds: {
+            dirs: [],
+            singles: [],
+        },
         file: {
             filename: '.dpsync',
             branch_separator: '#',
@@ -29,21 +37,193 @@ const DEFAULT_CONFIG: Config = {
     },
 };
 
+def isAbsoluteLocalPath []: string -> bool {
+    let parsed = $in | path parse;
+    ($parsed.prefix | str ends-with ':') or ($parsed.parent | str starts-with '/')
+}
+
+def tryPullInstallHere [config: Config]: ResolvedDatapackSource -> bool {
+    let source = $in;
+    if ($source.name | path type) != 'dir' { return false }
+    cd $source.name;
+    try {
+        if (^git remote get-url origin) != $source.url { return false }
+        ^git fetch;
+        ^git switch -C $source.branch $"origin/($source.branch)";
+        return true
+    }
+    false
+}
+
+def cloneInstallHere [config: Config]: ResolvedDatapackSource -> nothing {
+    let source = $in;
+    rm -rfp $source.name;
+    ^git clone -b $source.branch $source.url $source.name;
+}
+
+# throws error if config invalid:
+export def validateConfig []: Config -> Config {
+    let config = $in;
+    if ($config.meta?.wildcard? | is-empty) {
+        error make "meta.wildcard cannot be empty."
+    };
+    if ($config.sync?.worlds?.dirs? | is-empty) and ($config.sync?.worlds?.singles? | is-empty) {
+        error make "sync configuration does not specify any world directories (sync.worlds.{dirs|singles})"
+    };
+    if ($config.sync?.datapacks?.sources? | is-empty) {
+        error make "sync configuration does not specify any datapack sources (sync.datapacks.sources)"
+    };
+    if ($config.sync?.file?.filename? | is-empty) {
+        error make "sync.file.filename cannot be empty"
+    };
+    if ($config.sync?.file?.filename? | isAbsoluteLocalPath) {
+        error make "sync.file.filename must be a relative path"
+    }
+    if ($config.sync?.file?.branch_separator? | is-empty) {
+        error make "sync.file.branch_separator cannot be empty"
+    };
+    $config.sync.datapacks.sources
+    | each {
+        let entry = $in;
+        let errormsg = match $entry {
+            {local: $url} => (
+                if not ($url | isAbsoluteLocalPath) {
+                    $"($url) must be an absolute local path"
+                }
+            ),
+            {https: $url} => ()
+            {ssh: $url} => ()
+            _ => "unrecognized source type (valid types are {local = <path>}, {https = <path>}, {ssh = <path>})"
+        };
+        if ($errormsg | is-not-empty) {
+            {entry: $entry, errormsg: $errormsg}
+        }
+    }
+    | if ($in | is-not-empty) {
+        error make $"invalid entries in sync.datapacks.sources:\n($in)"
+    };
+    $config.sync.worlds.dirs
+    | where {
+        not ($in | isAbsoluteLocalPath) 
+    }
+    | if ($in | is-not-empty) {
+        error make $"entries in sync.worlds.dirs are not absolute paths:\n ($in)"
+    }
+    $config.sync.worlds.singles
+    | where {
+        not ($in | isAbsoluteLocalPath) 
+    }
+    | if ($in | is-not-empty) {
+        error make $"entries in sync.worlds.singles are not absolute paths:\n ($in)"
+    }
+    $config
+}
+
 export def getConfig []: nothing -> Config {
     # create config file if doesn't exist:
     if ($CONFIG_FILE | path type) != 'file' {
-        rm -rf $CONFIG_FILE;
+        rm -rpf $CONFIG_FILE;
         $DEFAULT_CONFIG
         | to toml
-        | save -f $CONFIG_FILE;
+        | saveConfig;
     }
-    open $CONFIG_FILE
+    open $CONFIG_FILE | validateConfig
 }
 
 export def saveConfig []: Config -> nothing {
-    save -f $CONFIG_FILE
+    validateConfig | save -f $CONFIG_FILE
 }
 
-export def resolveReference [config: Config]: DatapackReference -> oneof<nothing, GitSource> {
+export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, ResolvedDatapackSource> {
+    let ref = $in;
+    def resolveUrl []: string -> string {
+        $in | str replace --all $config.meta.wildcard $ref.name
+    };
+    def checkGitRemote []: string -> oneof<nothing, record<url: string, branch: string>> {
+        let url = $in | resolveUrl;
+        let branch = $ref.branch | default $config.sync.datapacks.default_branch;
+        let code = ^git ls-remote --exit-code $"($url)" $"refs/head/($branch)"
+        | complete
+        | get exit_code;
+        if (code == 0) {
+            { name: $ref.name, url: $url, branch: $branch }
+        }
+    };
+    for $source in $config.sync.datapack_sources {
+        match $source {
+            {local: $path} => (try {
+                cd $path;
+                let branch = $ref.branch
+                | default {
+                    if ($config.sync.datapacks.use_local_branch) {
+                        ^git branch --show-current
+                    } else {
+                        let branch = $config.sync.datapacks.default_branch;
+                        if (^git status -s -b $branch | complete | get exit_code) != 0 { continue; }
+                    }
+                };
+                return {
+                    name: $ref.name,
+                    url: $path,
+                    branch: $branch,
+                }
+            }),
+            # with-envs are to prevent prompts
+            {https: $url} => (try {
+                with-env {
+                    GIT_TERMINAL_PROMPT: 0,
+                } {
+                    $url
+                    | checkGitRemote
+                    | if ($in | is-not-empty) { return $in }
+                }
+            }),
+            {ssh: $url} => (
+                with-env {
+                    GIT_TERMINAL_PROMPT: 0,
+                    GIT_SSH_COMMAND: "ssh -o BatchMode=yes"
+                } {
+                    $url
+                    | checkGitRemote
+                    | if ($in | is-not-empty) { return $in }
+                }
+            ),
+            _ => (error make $"invalid source ($source)"),
+        }
+    };
+    null
+}
 
+export def readSyncFileHere [config: Config]: nothing -> list<DatapackReference> {
+    open $config.sync.file.filename
+    | lines
+    | each {
+        split column $config.sync.file.branch_separator name branch
+    }
+    | uniq-by -l name
+}
+
+export def installDatapackHere [
+    config: Config,
+    forceFresh: bool,
+]: ResolvedDatapackSource -> nothing {
+    let source = $in;
+    if $forceFresh or (not ($source | tryPullInstallHere $config)) {
+        $source | cloneInstallHere $config;
+    }
+}
+
+export def retrieveSyncPaths [config: Config]: nothing -> list<string> {
+    $config.sync?.worlds?.dirs?
+    | default []
+    | each {
+        glob ([$in, '*', $config.sync.file.filename] | path join)
+    }
+    | flatten
+    | append (
+        $config.sync?.worlds?.singles?
+        | default []
+        | each { [$in, $config.sync.file.filename] | path join }
+        | where { ($in | path type) == 'file' }
+    )
 }
