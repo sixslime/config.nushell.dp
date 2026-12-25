@@ -131,7 +131,7 @@ export def getConfig []: nothing -> Config {
 }
 
 export def saveConfig []: Config -> nothing {
-    validateConfig | save -f $CONFIG_FILE
+    save -f $CONFIG_FILE
 }
 
 export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, ResolvedDatapackSource> {
