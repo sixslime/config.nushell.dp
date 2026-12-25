@@ -1,11 +1,7 @@
 
 use ./lib.nu *;
 
-# sync - will only sync to this world if set, regardless of config.
-const ENV_SYNC_WORLD = 'DP_SYNC_WORLD_PATH';
-const READ_ENVIRONMENT_VARIABLES = [
-    $ENV_SYNC_WORLD
-];
+
 
 export def sync [
     --only (-o): list<string>,
@@ -23,13 +19,13 @@ export def sync [
         | append (^git rev-parse --show-toplevel | path basename)
     } else { $in };
     let config = getConfig;
-    let syncWorlds = if ($env | get -o $ENV_SYNC_WORLD | is-empty) {
+    let syncWorlds = if (getWorkingWorld | is-empty) {
         let o = retrieveSyncWorlds $config;
-        print -e $"(ansi blue)Syncing to worlds:\n($o | to text)(ansi reset)";
+        print -en $"(ansi blue)Syncing to worlds:\n(ansi reset)(ansi white)($o | each {$"- ($in)"} | to text)(ansi reset)";
         $o
     } else {
-        let world = $env | get -o $ENV_SYNC_WORLD;
-        print -e $"(ansi yellow)Syncing to working world: (ansi reset)(ansi white)($world)(ansi reset)(ansi yellow)\n \(($ENV_SYNC_WORLD) environment variable is set)(ansi reset)";
+        let world = getWorkingWorld;
+        print -e $"(ansi blue)Syncing to working world: (ansi reset)(ansi white)($world)(ansi reset)(ansi yellow)\n \(($ENV_SYNC_WORLD) environment variable is set)(ansi reset)";
         [($world)]
     };
     $syncWorlds | par-each -k {|worldDir|
@@ -41,9 +37,12 @@ export def sync [
         | if ($exclude != null) {
             where { $in.name not-in $exclude }
         } else { $in };
-        let toRemove = glob -D datapacks/*/pack.mcmeta
+        # get removals:
+        cd datapacks;
+        let toRemove = glob -D */pack.mcmeta
         | path dirname
         | difference ($packRefs | get name | path expand);
+        cd $worldDir;
         let sources = $packRefs | par-each -k {|ref|
             $ref
             | resolveSource $config
@@ -71,9 +70,9 @@ export def sync [
 export def --env "world set" [
     value?: string,
 ] {
+    let config = getConfig;
     let value = $value
     | default {
-        let config = getConfig;
         let options = retrieveSyncPaths $config | each { path dirname };
         $options | input list -f;
     };
@@ -82,7 +81,13 @@ export def --env "world set" [
     }
 }
 
-export def "config-path" [] { $CONFIG_FILE }
+export def "world path" [
+
+]: nothing -> oneof<nothing, string> {
+    getWorkingWorld -p
+}
+
+export def "config path" [] { $CONFIG_FILE }
 
 export alias this = sync -t;
 

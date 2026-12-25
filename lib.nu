@@ -1,6 +1,11 @@
 
 const LOCAL_DIR = (path self ./.local);
 
+# sync - will only sync to this world if set, regardless of config.
+export const ENV_SYNC_WORLD = 'DP_SYNC_WORLD_PATH';
+export const READ_ENVIRONMENT_VARIABLES = [
+    $ENV_SYNC_WORLD
+];
 export const CONFIG_FILE = [$LOCAL_DIR, 'config.toml'] | path join;
 
 # config types:
@@ -232,4 +237,13 @@ export def retrieveSyncWorlds [config: Config]: nothing -> list<string> {
         | default []
         | where { ($in | syncPath $config | path type) == 'file' }
     )
+}
+
+export def getWorkingWorld [
+    --print-error (-p),
+]: nothing -> oneof<nothing, string> {
+    $env | get -o $ENV_SYNC_WORLD
+    | if ($in | is-empty) and ($print_error) {
+        print -e $"(ansi red)no working world set \(($ENV_SYNC_WORLD) environment variable)(ansi reset)";
+    }
 }
