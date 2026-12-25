@@ -82,4 +82,7 @@ export def --env "world set" [
     }
 }
 
-export alias this = sync -t
+export def "config-path" [] { $CONFIG_FILE }
+
+export alias this = sync -t;
+

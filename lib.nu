@@ -1,8 +1,7 @@
 
 const LOCAL_DIR = (path self ./.local);
 
-const DEFAULT_SYNCFILE_NAME = '.dpsync';
-const CONFIG_FILE = [$LOCAL_DIR, 'config.toml'] | path join;
+export const CONFIG_FILE = [$LOCAL_DIR, 'config.toml'] | path join;
 
 # config types:
 export type ConfigMeta = record<wildcard: string>;
