@@ -153,14 +153,15 @@ export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, R
             {local: $path} => (try {
                 cd $path;
                 let branch = $ref.branch
-                | default {
+                | if ($in == null) {
                     if ($config.sync.datapacks.use_local_branch) {
                         ^git branch --show-current
                     } else {
                         let branch = $config.sync.datapacks.default_branch;
                         if (^git status -s -b $branch | complete | get exit_code) != 0 { continue; }
                     }
-                };
+                } else { $in };
+                
                 return {
                     name: $ref.name,
                     url: $path,
