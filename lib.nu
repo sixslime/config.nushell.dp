@@ -17,7 +17,7 @@ export type ConfigSync = record<datapacks: ConfigSyncDatapacks, worlds: ConfigSy
 export type Config = record<meta: ConfigMeta, sync: ConfigSync>;
 
 # other types:
-type DatapackReference = record<name: string, branch: oneof<nothing, string>>;
+export type DatapackReference = record<name: string, branch: oneof<nothing, string>>;
 export type ResolvedDatapackSource = record<name: string, url: string, branch: string>
 
 const DEFAULT_CONFIG: Config = {
@@ -65,6 +65,18 @@ def cloneInstallHere [config: Config]: ResolvedDatapackSource -> nothing {
     ^git clone -q -b $source.branch $source.url $source.name;
 }
 
+export def parseSyncLine [config: Config]: string -> DatapackReference {
+    split column $config.sync.file.branch_separator name branch
+    | first
+    | default null branch
+}
+
+export def serializeReference [config: Config]: DatapackReference -> string {
+    let ref = $in;
+    [$ref.name, $ref.branch]
+    | where ($in | is-not-empty)
+    | str join $config.sync.file.branch_separator
+}
 # throws error if config invalid:
 export def validateConfig []: Config -> Config {
     let config = $in;
@@ -198,12 +210,12 @@ export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, R
 }
 
 export def readSyncFileHere [config: Config]: nothing -> list<DatapackReference> {
-    open (pwd | syncPath $config)
+    let syncFilePath = (pwd | syncPath $config);
+    if ($syncFilePath | path type) != 'file' { return [] };
+    open $syncFilePath
     | lines
     | each {
-        split column $config.sync.file.branch_separator name branch
-        | first
-        | default null branch
+        parseSyncLine $config
     }
     | uniq-by -l name
 }
@@ -246,4 +258,18 @@ export def getWorkingWorld [
     | if ($in | is-empty) and ($print_error) {
         print -e $"(ansi red)no working world set \(($ENV_SYNC_WORLD) environment variable)(ansi reset)";
     } else {$in}
+}
+
+export def editSyncFileHere [
+    config: Config,
+    add: list<DatapackReference>,
+    remove: list<string>,
+]: nothing -> nothing {
+    readSyncFileHere $config
+    | append $add
+    | uniq-by -l name
+    | where { $in.name not-in $remove }
+    | each { serializeReference $config }
+    | str join (char newline)
+    | save -f (pwd | syncPath $config)
 }

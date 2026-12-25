@@ -8,23 +8,20 @@ export def sync [
     --exclude (-e): list<string>,
     --this (-t)
     --fresh (-f),
-    --ignore-env (-i),
+    --all-worlds (-a),
 ] {
-    if ($ignore_env) {
-        hide-env ...$READ_ENVIRONMENT_VARIABLES
-    };
-
     let only = $only | if ($this) {
         default []
         | append (^git rev-parse --show-toplevel | path basename)
     } else { $in };
     let config = getConfig;
-    let syncWorlds = if (getWorkingWorld | is-empty) {
+    let syncWorlds = if ($all_worlds) {
         let o = retrieveSyncWorlds $config;
         print -en $"(ansi blue)Syncing to worlds:\n(ansi reset)(ansi white)($o | each {$"- ($in)"} | to text)(ansi reset)";
         $o
     } else {
-        let world = getWorkingWorld;
+        let world = getWorkingWorld -p;
+        if ($world | is-empty) { return null };
         print -e $"(ansi blue)Syncing to working world: (ansi reset)(ansi white)($world)(ansi reset)(ansi yellow)\n \(($ENV_SYNC_WORLD) environment variable is set)(ansi reset)";
         [($world)]
     };
@@ -81,12 +78,43 @@ export def --env "world set" [
     }
 }
 
-export def "world path" [
-
-]: nothing -> oneof<nothing, string> {
+export def "world path" []: nothing -> oneof<nothing, string> {
     getWorkingWorld -p
 }
 
+export def "world show" []: nothing -> oneof<nothing, record<world: string, packs: list<DatapackReference>>> {
+    getWorkingWorld -p
+    | if ($in | is-empty) { null } else {
+        let world = $in;
+        let config = getConfig;
+        cd $world;
+        let packs = readSyncFileHere $config;
+        {
+            world: $world,
+            packs: $packs,
+        }
+    }
+}
+
+export def "world edit" [
+    --add (-a): oneof<string, list<string>>,
+    --remove (-r): oneof<string, list<string>>,
+]: nothing -> oneof<nothing, record<world: string, packs: list<DatapackReference>>> {
+    getWorkingWorld -p
+    | if ($in | is-empty) { null } else {
+        let world = $in;
+        let config = getConfig;
+        let addRefs = $add | default -e []
+        | if ($in | describe) == 'string' { split row ',' } else {$in}
+        | each { parseSyncLine $config };
+        let removes = $remove | default -e []
+        | if ($in |describe) == 'string' { split row ',' } else {$in};
+        cd $world;
+        editSyncFileHere $config $addRefs $removes;
+        world show
+    }
+
+}
 export def "config path" [] { $CONFIG_FILE }
 
 export alias this = sync -t;
