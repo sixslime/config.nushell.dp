@@ -5,7 +5,7 @@ export const CONFIG_FILE = [$LOCAL_DIR, 'config.toml'] | path join;
 
 # config types:
 export type ConfigMeta = record<wildcard: string>;
-export type ConfigSyncDatapacks = record<sources: list<string>, default_branch: string, use_local_branch: bool>;
+export type ConfigSyncDatapacks = record<sources: list<record>, default_branch: string, use_local_branch: bool>;
 export type ConfigSyncWorlds = record<dirs: list<string>, singles: list<string>>;
 export type ConfigSyncFile = record<filename: string, branch_separator: string>;
 export type ConfigSync = record<datapacks: ConfigSyncDatapacks, worlds: ConfigSyncWorlds, file: ConfigSyncFile>;
@@ -161,7 +161,7 @@ export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, R
                         if (^git status -s -b $branch | complete | get exit_code) != 0 { continue; }
                     }
                 } else { $in };
-                
+
                 return {
                     name: $ref.name,
                     url: $path,
@@ -217,7 +217,10 @@ export def retrieveSyncPaths [config: Config]: nothing -> list<string> {
     $config.sync?.worlds?.dirs?
     | default []
     | each {
-        glob ([$in, '*', $config.sync.file.filename] | path join)
+        ls -f $in
+        | get name
+        | each { [$in, $config.sync.file.filename] | path join }
+        | where { ($in | path type) == 'file' }
     }
     | flatten
     | append (

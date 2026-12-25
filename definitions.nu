@@ -26,7 +26,7 @@ export def sync [
     let syncWorldDirs = if ($env | get -o $ENV_SYNC_WORLD | is-empty) {
         let o = retrieveSyncPaths $config | each { path dirname };
         print -e $"(ansi blue)Syncing to worlds:\n($o | to text)(ansi reset)";
-        o
+        $o
     } else {
         let world = $env | get -o $ENV_SYNC_WORLD;
         print -e $"(ansi yellow)Syncing to working world: (ansi reset)(ansi white)($world)(ansi reset)(ansi yellow)\n \(($ENV_SYNC_WORLD) environment variable is set)(ansi reset)";
