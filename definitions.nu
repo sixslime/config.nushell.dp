@@ -23,16 +23,16 @@ export def sync [
         | append (^git rev-parse --show-toplevel | path basename)
     } else { $in };
     let config = getConfig;
-    let syncWorldDirs = if ($env | get -o $ENV_SYNC_WORLD | is-empty) {
-        let o = retrieveSyncPaths $config | each { path dirname };
+    let syncWorlds = if ($env | get -o $ENV_SYNC_WORLD | is-empty) {
+        let o = retrieveSyncWorlds $config;
         print -e $"(ansi blue)Syncing to worlds:\n($o | to text)(ansi reset)";
         $o
     } else {
         let world = $env | get -o $ENV_SYNC_WORLD;
         print -e $"(ansi yellow)Syncing to working world: (ansi reset)(ansi white)($world)(ansi reset)(ansi yellow)\n \(($ENV_SYNC_WORLD) environment variable is set)(ansi reset)";
-        [$world]
+        [($world)]
     };
-    $syncWorldDirs | par-each -k {|worldDir|
+    $syncWorlds | par-each -k {|worldDir|
         cd $worldDir;
         let packRefs = readSyncFileHere $config;
         | if ($only != null) {
@@ -41,7 +41,7 @@ export def sync [
         | if ($exclude != null) {
             where { $in.name not-in $exclude }
         } else { $in };
-        let toRemove = glob -D */pack.mcmeta
+        let toRemove = glob -D datapacks/*/pack.mcmeta
         | path dirname
         | difference ($packRefs | get name | path expand);
         let sources = $packRefs | par-each -k {|ref|

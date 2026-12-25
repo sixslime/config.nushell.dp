@@ -47,8 +47,8 @@ def tryPullInstallHere [config: Config]: ResolvedDatapackSource -> bool {
     cd $source.name;
     try {
         if (^git remote get-url origin) != $source.url { return false }
-        ^git fetch;
-        ^git switch -C $source.branch $"origin/($source.branch)";
+        ^git fetch -q;
+        ^git switch -q -C $source.branch $"origin/($source.branch)";
         return true
     }
     false
@@ -57,7 +57,7 @@ def tryPullInstallHere [config: Config]: ResolvedDatapackSource -> bool {
 def cloneInstallHere [config: Config]: ResolvedDatapackSource -> nothing {
     let source = $in;
     rm -rfp $source.name;
-    ^git clone -b $source.branch $source.url $source.name;
+    ^git clone -q -b $source.branch $source.url $source.name;
 }
 
 # throws error if config invalid:
@@ -138,19 +138,20 @@ export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, R
     def resolveUrl []: string -> string {
         $in | str replace --all $config.meta.wildcard $ref.name
     };
-    def checkGitRemote []: string -> oneof<nothing, record<url: string, branch: string>> {
+    def checkGitRemote []: string -> oneof<nothing, record<name: string, url: string, branch: string>> {
         let url = $in | resolveUrl;
         let branch = $ref.branch | default $config.sync.datapacks.default_branch;
-        let code = ^git ls-remote --exit-code $"($url)" $"refs/head/($branch)"
+        let code = ^git ls-remote --exit-code $url $"refs/heads/($branch)"
         | complete
         | get exit_code;
-        if (code == 0) {
+        if ($code == 0) {
             { name: $ref.name, url: $url, branch: $branch }
         }
     };
-    for $source in $config.sync.datapack_sources {
-        match $source {
+    for $source in $config.sync.datapacks.sources {
+        let found = match $source {
             {local: $path} => (try {
+                let path = $path | resolveUrl;
                 cd $path;
                 let branch = $ref.branch
                 | if ($in == null) {
@@ -161,8 +162,7 @@ export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, R
                         if (^git status -s -b $branch | complete | get exit_code) != 0 { continue; }
                     }
                 } else { $in };
-
-                return {
+                {
                     name: $ref.name,
                     url: $path,
                     branch: $branch,
@@ -175,7 +175,6 @@ export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, R
                 } {
                     $url
                     | checkGitRemote
-                    | if ($in | is-not-empty) { return $in }
                 }
             }),
             {ssh: $url} => (
@@ -185,20 +184,21 @@ export def resolveSource [config: Config]: DatapackReference -> oneof<nothing, R
                 } {
                     $url
                     | checkGitRemote
-                    | if ($in | is-not-empty) { return $in }
                 }
             ),
             _ => (error make $"invalid source ($source)"),
-        }
-    };
-    null
+        };
+        if ($found != null) { return $found };
+    }
 }
 
 export def readSyncFileHere [config: Config]: nothing -> list<DatapackReference> {
-    open $config.sync.file.filename
+    open (pwd | syncPath $config)
     | lines
     | each {
         split column $config.sync.file.branch_separator name branch
+        | first
+        | default null branch
     }
     | uniq-by -l name
 }
@@ -208,25 +208,28 @@ export def installDatapackHere [
     forceFresh: bool,
 ]: ResolvedDatapackSource -> nothing {
     let source = $in;
+    cd datapacks;
     if $forceFresh or (not ($source | tryPullInstallHere $config)) {
         $source | cloneInstallHere $config;
     }
 }
 
-export def retrieveSyncPaths [config: Config]: nothing -> list<string> {
+export def syncPath [config: Config]: string -> string {
+    [$in, 'datapacks', $config.sync.file.filename] | path join
+}
+
+export def retrieveSyncWorlds [config: Config]: nothing -> list<string> {
     $config.sync?.worlds?.dirs?
     | default []
     | each {
         ls -f $in
         | get name
-        | each { [$in, $config.sync.file.filename] | path join }
-        | where { ($in | path type) == 'file' }
+        | where { ($in | syncPath $config | path type) == 'file' }
     }
     | flatten
     | append (
         $config.sync?.worlds?.singles?
         | default []
-        | each { [$in, $config.sync.file.filename] | path join }
-        | where { ($in | path type) == 'file' }
+        | where { ($in | syncPath $config | path type) == 'file' }
     )
 }
