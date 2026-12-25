@@ -81,3 +81,5 @@ export def --env "world set" [
         $ENV_SYNC_WORLD: $value
     }
 }
+
+export alias this = sync -t
