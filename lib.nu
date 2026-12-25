@@ -245,5 +245,5 @@ export def getWorkingWorld [
     $env | get -o $ENV_SYNC_WORLD
     | if ($in | is-empty) and ($print_error) {
         print -e $"(ansi red)no working world set \(($ENV_SYNC_WORLD) environment variable)(ansi reset)";
-    }
+    } else {$in}
 }
