@@ -73,7 +73,7 @@ export def --env "world set" [
     let config = getConfig;
     let value = $value
     | default {
-        let options = retrieveSyncPaths $config | each { path dirname };
+        let options = retrieveSyncWorlds $config;
         $options | input list -f;
     };
     load-env {
