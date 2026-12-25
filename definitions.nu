@@ -113,7 +113,6 @@ export def "world edit" [
         editSyncFileHere $config $addRefs $removes;
         world show
     }
-
 }
 export def "config path" [] { $CONFIG_FILE }
 
