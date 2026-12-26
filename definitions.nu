@@ -27,7 +27,8 @@ export def sync [
     };
     $syncWorlds | par-each -k {|worldDir|
         cd $worldDir;
-        let packRefs = readSyncFileHere $config;
+        let allRefs = readSyncFileHere $config;
+        let selectedRefs = $allRefs
         | if ($only != null) {
             where { $in.name in $only }
         } else { $in }
@@ -38,9 +39,9 @@ export def sync [
         cd datapacks;
         let toRemove = glob -D */pack.mcmeta
         | path dirname
-        | difference ($packRefs | get name | path expand);
+        | difference ($allRefs | get name | path expand);
         cd $worldDir;
-        let sources = $packRefs | par-each -k {|ref|
+        let sources = $selectedRefs | par-each -k {|ref|
             $ref
             | resolveSource $config
             | if ($in | is-not-empty) { { found: $in } } else { { not_found: $ref } }
